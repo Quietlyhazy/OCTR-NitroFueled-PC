@@ -29,6 +29,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MIRROR = 'https://dlctr.ryu7w7.xyz/components/'
+# ... and the server's own copy, when the first cannot be reached (a Cloudflare outage, a network that blocks it):
+# the same files, <sha256>/<name>, checked by their SHA-256 whichever one sends them
+FALLBACK = 'https://octr.ryu7w7.xyz/components/'
 USER_AGENT = 'SacredFire-content/1'   # Cloudflare refuses Python's own (scripts/track_content.py)
 
 # name: [(path in the package, size, sha256)]
@@ -36,19 +39,19 @@ COMPONENTS = {
     'dlss': [('bin/nvngx_dlss.dll', 58956912, 'd00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e')],
     'dxc': [('bin/dxc/dxc.exe', 1359640, 'aa7965b3763d9c710baaa5a28cedcc633449962a75d1391d161a85304a41b3e2'),
             ('bin/dxc/dxcompiler.dll', 22274872, '0689e2fee0a1c9df8662a59680469f24e2a3ad7ce6bbbcc9284f7a83172bfc59')],
-    'content-usa': [('content/packs/octr-content-usa-1.4.9.zip', 398007044,
-                     '2b9df99a6eb58e109676e7a4b6f16424bac77f97ec433b4f719e8425f49f5012')],
-    'content-eu': [('content/packs/octr-content-eu-1.4.9.zip', 400175290,
-                    '941201f9ec74f7fd1368e09bfdf91ff9bd8163e3bac08ceae9722178a919c173')],
+    'content-usa': [('content/packs/octr-content-usa-1.5.7.zip', 398178772,
+                     '875588dfbe6cc37570fe3cd66c58d5d254d5afdcfd71a22c8a8953cde6b63988')],
+    'content-eu': [('content/packs/octr-content-eu-1.5.7.zip', 400257207,
+                    '9c3be7ebc6a94e04210c7cd7180e9ba13ce82c564263ab7b5295d33148d17363')],
 }
 # Linux's own (the same names): DLSS, and the content packages.
 LINUX_COMPONENTS = {
     'dlss': [('bin/libnvidia-ngx-dlss.so.310.9.16', 59481944,
               '30982c937afed85c96b8d313323de9a650a2eec6de1bb0f714b21750f4ce98f6')],
-    'content-usa': [('content/packs/octr-content-usa-1.4.9.zip', 398007044,
-                     '2b9df99a6eb58e109676e7a4b6f16424bac77f97ec433b4f719e8425f49f5012')],
-    'content-eu': [('content/packs/octr-content-eu-1.4.9.zip', 400175290,
-                    '941201f9ec74f7fd1368e09bfdf91ff9bd8163e3bac08ceae9722178a919c173')],
+    'content-usa': [('content/packs/octr-content-usa-1.5.7.zip', 398178772,
+                     '875588dfbe6cc37570fe3cd66c58d5d254d5afdcfd71a22c8a8953cde6b63988')],
+    'content-eu': [('content/packs/octr-content-eu-1.5.7.zip', 400257207,
+                    '9c3be7ebc6a94e04210c7cd7180e9ba13ce82c564263ab7b5295d33148d17363')],
 }
 if os.name != 'nt':
     COMPONENTS = LINUX_COMPONENTS
@@ -58,6 +61,11 @@ TITLES = {'dlss': 'NVIDIA DLSS', 'dxc': 'the shader compiler (DXC)', 'content-us
 def mirror():
     url = os.environ.get('BB_COMPONENTS_URL') or MIRROR
     return url if url.endswith('/') else url + '/'
+
+
+def mirrors():
+    """where a part is taken from, in order: BB_COMPONENTS_URL (only that one) or the mirror, then the server"""
+    return [mirror()] if os.environ.get('BB_COMPONENTS_URL') else [MIRROR, FALLBACK]
 
 
 def update_version(manifest=None):
@@ -150,13 +158,18 @@ def ensure(name, root=ROOT, log=print, tries=2):
         if target.is_file() and target.stat().st_size == size and file_sha(target) == sha:
             continue
         error = None
-        for _ in range(tries):
-            try:
-                download(f'{mirror()}{sha}/{Path(path).name}', target, size, sha, log, title, pack_version(path))
-                error = None
+        for place, base in enumerate(mirrors()):
+            if place:
+                log(f'Components: {title} from the second mirror ({error})')
+            for _ in range(tries):
+                try:
+                    download(f'{base}{sha}/{Path(path).name}', target, size, sha, log, title, pack_version(path))
+                    error = None
+                    break
+                except (OSError, ValueError) as e:
+                    error = e
+            if not error:
                 break
-            except (OSError, ValueError) as e:
-                error = e
         if error:
             log(f'Components: {title} could not be downloaded ({error})')
             return False
